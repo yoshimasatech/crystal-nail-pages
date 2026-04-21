@@ -1,6 +1,7 @@
 import 'package:flutter/material.dart';
-import 'package:go_router/go_router.dart';
 import 'package:nfc_rewriter/widgets/mode_card.dart';
+import 'package:nfc_rewriter/screens/url_input_screen.dart';
+import 'package:nfc_rewriter/screens/phone_input_screen.dart';
 import 'package:nfc_rewriter/screens/nfc_scan_screen.dart';
 
 class HomeScreen extends StatelessWidget {
@@ -9,7 +10,7 @@ class HomeScreen extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      appBar: AppBar(title: const Text('NFC Rewriter')),
+      appBar: AppBar(title: const Text('TapLink')),
       body: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
@@ -24,24 +25,34 @@ class HomeScreen extends StatelessWidget {
               icon: Icons.link,
               title: 'URL書き込み',
               subtitle: 'NFCタグにURLを書き込みます',
-              onTap: () => context.push('/url-input'),
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const UrlInputScreen()),
+              ),
             ),
             const SizedBox(height: 12),
             ModeCard(
               icon: Icons.phone,
               title: '電話番号書き込み',
               subtitle: 'NFCタグに電話番号を書き込みます',
-              onTap: () => context.push('/phone-input'),
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute(builder: (_) => const PhoneInputScreen()),
+              ),
             ),
             const SizedBox(height: 12),
             ModeCard(
               icon: Icons.nfc,
               title: '読み取り',
               subtitle: 'NFCタグの内容を読み取ります',
-              onTap: () => context.push('/nfc-scan', extra: {
-                'mode': NfcScanMode.read,
-                'payload': null,
-              }),
+              onTap: () => Navigator.push(
+                context,
+                MaterialPageRoute(
+                  builder: (_) => const NfcScanScreen(
+                    mode: NfcScanMode.read,
+                  ),
+                ),
+              ),
             ),
           ],
         ),

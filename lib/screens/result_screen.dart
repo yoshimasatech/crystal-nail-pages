@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:go_router/go_router.dart';
 
 class ResultScreen extends StatelessWidget {
   final bool success;
@@ -52,7 +51,8 @@ class ResultScreen extends StatelessWidget {
               ],
               const SizedBox(height: 32),
               FilledButton.icon(
-                onPressed: () => context.go('/'),
+                onPressed: () =>
+                    Navigator.popUntil(context, (route) => route.isFirst),
                 icon: const Icon(Icons.home),
                 label: const Text('ホームに戻る'),
               ),

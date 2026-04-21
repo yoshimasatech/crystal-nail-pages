@@ -1,6 +1,7 @@
+import 'dart:io';
 import 'package:flutter/material.dart';
-import 'package:go_router/go_router.dart';
 import 'package:nfc_rewriter/services/nfc_service.dart';
+import 'package:nfc_rewriter/screens/result_screen.dart';
 
 enum NfcScanMode { writeUrl, writePhone, read }
 
@@ -34,17 +35,41 @@ class _NfcScanScreenState extends State<NfcScanScreen> {
     super.dispose();
   }
 
+  void _goToResult({
+    required bool success,
+    required String message,
+    String? details,
+  }) {
+    if (!mounted) return;
+    Navigator.pushReplacement(
+      context,
+      MaterialPageRoute(
+        builder: (_) => ResultScreen(
+          success: success,
+          message: message,
+          details: details,
+        ),
+      ),
+    );
+  }
+
   Future<void> _startNfc() async {
-    final available = await NfcService.isAvailable();
-    if (!available) {
-      if (mounted) {
-        context.pushReplacement('/result', extra: {
-          'success': false,
-          'message': 'NFC非対応',
-          'details': 'このデバイスはNFCに対応していないか、NFCが無効になっています。',
-        });
+    if (!Platform.isIOS) {
+      try {
+        final available = await NfcService.isAvailable();
+        if (!available) {
+          _goToResult(
+            success: false,
+            message: 'NFC非対応',
+            details: 'このデバイスはNFCに対応していないか、NFCが無効になっています。\n\n'
+                '対処法:\n'
+                '・端末の設定でNFCを有効にしてください',
+          );
+          return;
+        }
+      } catch (e) {
+        debugPrint('NFC availability check error: $e');
       }
-      return;
     }
 
     setState(() {
@@ -68,15 +93,14 @@ class _NfcScanScreenState extends State<NfcScanScreen> {
       case NfcScanMode.read:
         await NfcService.read(
           onSuccess: (records) {
-            if (!mounted) return;
             final details = records
                 .map((r) => '${r['type']}: ${r['value']}')
                 .join('\n');
-            context.pushReplacement('/result', extra: {
-              'success': true,
-              'message': '読み取り完了',
-              'details': details,
-            });
+            _goToResult(
+              success: true,
+              message: '読み取り完了',
+              details: details,
+            );
           },
           onError: _onError,
         );
@@ -84,21 +108,19 @@ class _NfcScanScreenState extends State<NfcScanScreen> {
   }
 
   void _onSuccess(String message) {
-    if (!mounted) return;
-    context.pushReplacement('/result', extra: {
-      'success': true,
-      'message': message,
-      'details': widget.payload,
-    });
+    _goToResult(
+      success: true,
+      message: message,
+      details: widget.payload,
+    );
   }
 
   void _onError(String error) {
-    if (!mounted) return;
-    context.pushReplacement('/result', extra: {
-      'success': false,
-      'message': '処理に失敗しました',
-      'details': error,
-    });
+    _goToResult(
+      success: false,
+      message: '処理に失敗しました',
+      details: error,
+    );
   }
 
   String _getModeText() {
@@ -158,7 +180,7 @@ class _NfcScanScreenState extends State<NfcScanScreen> {
               OutlinedButton(
                 onPressed: () {
                   NfcService.stopSession();
-                  context.pop();
+                  Navigator.pop(context);
                 },
                 child: const Text('キャンセル'),
               ),

@@ -1,103 +1,135 @@
+import 'dart:io';
 import 'dart:typed_data';
+import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:nfc_manager/nfc_manager.dart';
 
 /// NFC読み書き処理を提供するサービスクラス
 class NfcService {
+  static const _suppressChannel =
+      MethodChannel('com.example.nfc_rewriter/nfc_suppress');
+
+  /// Android: システムのNFCハンドリングを抑制するReaderModeを再有効化
+  static Future<void> _reEnableSuppression() async {
+    if (Platform.isAndroid) {
+      try {
+        await _suppressChannel.invokeMethod('enableSuppression');
+      } catch (e) {
+        debugPrint('NFC suppression re-enable error: $e');
+      }
+    }
+  }
   /// NFC機能が利用可能かチェック
   static Future<bool> isAvailable() async {
-    return NfcManager.instance.isAvailable();
+    try {
+      final result = await NfcManager.instance.isAvailable();
+      debugPrint('NFC isAvailable: $result (platform: ${Platform.operatingSystem})');
+      return result;
+    } catch (e) {
+      debugPrint('NFC isAvailable error: $e');
+      if (Platform.isIOS) return true;
+      return false;
+    }
+  }
+
+  /// iOS用のpollingOptionsを返す（NFCTagReaderSessionを使用）
+  /// NDEF未フォーマットのタグも検出するために必要
+  static Set<NfcPollingOption>? _pollingOptions() {
+    if (Platform.isIOS) {
+      return {NfcPollingOption.iso14443, NfcPollingOption.iso15693};
+    }
+    return null;
   }
 
   /// NFCタグにURLを書き込む
-  ///
-  /// [url] http:// or https:// で始まるURL文字列
-  /// 書き込み完了後にセッションを自動停止する
   static Future<void> writeUrl({
     required String url,
     required void Function(String message) onSuccess,
     required void Function(String error) onError,
   }) async {
-    try {
-      NfcManager.instance.startSession(
-        alertMessage: 'NFCタグにiPhoneをかざしてください',
-        onDiscovered: (NfcTag tag) async {
-          try {
-            final ndef = Ndef.from(tag);
-            if (ndef == null || !ndef.isWritable) {
-              onError('このタグは書き込みに対応していません');
-              await NfcManager.instance.stopSession(errorMessage: '書き込み不可');
-              return;
-            }
-
-            final record = _createUriRecord(url);
-            final message = NdefMessage([record]);
-
-            if (ndef.maxSize < message.byteLength) {
-              onError('データがタグの容量を超えています');
-              await NfcManager.instance.stopSession(errorMessage: '容量不足');
-              return;
-            }
-
-            await ndef.write(message);
-            onSuccess('URLの書き込みが完了しました');
-            await NfcManager.instance.stopSession(alertMessage: '書き込み完了');
-          } catch (e) {
-            onError('書き込みエラー: $e');
-            await NfcManager.instance.stopSession(errorMessage: 'エラーが発生しました');
-          }
-        },
-        onError: (error) async {
-          onError('NFCエラー: $error');
-        },
-      );
-    } catch (e) {
-      onError('NFCセッション開始エラー: $e');
-    }
+    final ndefMessage = NdefMessage([_createUriRecord(url)]);
+    await _writeNdef(
+      ndefMessage: ndefMessage,
+      successMessage: 'URLの書き込みが完了しました',
+      onSuccess: onSuccess,
+      onError: onError,
+    );
   }
 
   /// NFCタグに電話番号を書き込む（tel:スキーム）
-  ///
-  /// [phoneNumber] +を含む国際形式またはローカル形式の電話番号
   static Future<void> writePhoneNumber({
     required String phoneNumber,
     required void Function(String message) onSuccess,
     required void Function(String error) onError,
   }) async {
+    final telUri = 'tel:$phoneNumber';
+    final ndefMessage = NdefMessage([_createUriRecord(telUri)]);
+    await _writeNdef(
+      ndefMessage: ndefMessage,
+      successMessage: '電話番号の書き込みが完了しました',
+      onSuccess: onSuccess,
+      onError: onError,
+    );
+  }
+
+  /// NDEF書き込み共通処理（NDEF未フォーマットタグも対応）
+  static Future<void> _writeNdef({
+    required NdefMessage ndefMessage,
+    required String successMessage,
+    required void Function(String message) onSuccess,
+    required void Function(String error) onError,
+  }) async {
     try {
+      debugPrint('NFC write: starting session...');
+      final pollingOpts = _pollingOptions();
       NfcManager.instance.startSession(
         alertMessage: 'NFCタグにiPhoneをかざしてください',
+        pollingOptions: pollingOpts,
         onDiscovered: (NfcTag tag) async {
           try {
+            debugPrint('NFC write: tag discovered! keys=${tag.data.keys}');
+
+            // まずNDEF対応済みタグを試す
             final ndef = Ndef.from(tag);
-            if (ndef == null || !ndef.isWritable) {
-              onError('このタグは書き込みに対応していません');
-              await NfcManager.instance.stopSession(errorMessage: '書き込み不可');
+            if (ndef != null) {
+              debugPrint('NFC write: NDEF tag found, isWritable=${ndef.isWritable}, maxSize=${ndef.maxSize}');
+              if (!ndef.isWritable) {
+                onError('このタグは書き込みに対応していません（読み取り専用）');
+                await NfcManager.instance.stopSession(errorMessage: '書き込み不可');
+                await _reEnableSuppression();
+                return;
+              }
+              if (ndef.maxSize < ndefMessage.byteLength) {
+                onError('データがタグの容量を超えています');
+                await NfcManager.instance.stopSession(errorMessage: '容量不足');
+                await _reEnableSuppression();
+                return;
+              }
+              await ndef.write(ndefMessage);
+              onSuccess(successMessage);
+              await NfcManager.instance.stopSession(alertMessage: '書き込み完了');
+                await _reEnableSuppression();
               return;
             }
 
-            final telUri = 'tel:$phoneNumber';
-            final record = _createUriRecord(telUri);
-            final message = NdefMessage([record]);
-
-            if (ndef.maxSize < message.byteLength) {
-              onError('データがタグの容量を超えています');
-              await NfcManager.instance.stopSession(errorMessage: '容量不足');
-              return;
-            }
-
-            await ndef.write(message);
-            onSuccess('電話番号の書き込みが完了しました');
-            await NfcManager.instance.stopSession(alertMessage: '書き込み完了');
+            debugPrint('NFC write: tag has no NDEF support. data=${tag.data}');
+            onError('このタグはNDEFに対応していません。タグの種類を確認してください');
+            await NfcManager.instance.stopSession(errorMessage: 'NDEF非対応');
+              await _reEnableSuppression();
           } catch (e) {
+            debugPrint('NFC write error: $e');
             onError('書き込みエラー: $e');
             await NfcManager.instance.stopSession(errorMessage: 'エラーが発生しました');
+              await _reEnableSuppression();
           }
         },
         onError: (error) async {
+          debugPrint('NFC session error: $error');
           onError('NFCエラー: $error');
         },
       );
     } catch (e) {
+      debugPrint('NFC session start error: $e');
       onError('NFCセッション開始エラー: $e');
     }
   }
@@ -108,14 +140,20 @@ class NfcService {
     required void Function(String error) onError,
   }) async {
     try {
+      debugPrint('NFC read: starting session...');
+      final pollingOpts = _pollingOptions();
       NfcManager.instance.startSession(
         alertMessage: 'NFCタグにiPhoneをかざしてください',
+        pollingOptions: pollingOpts,
         onDiscovered: (NfcTag tag) async {
           try {
+            debugPrint('NFC read: tag discovered! keys=${tag.data.keys}');
+
             final ndef = Ndef.from(tag);
             if (ndef == null) {
-              onError('NDEFに対応していないタグです');
+              onError('NDEFデータがありません。先に書き込みを行ってください');
               await NfcManager.instance.stopSession(errorMessage: 'NDEF非対応');
+              await _reEnableSuppression();
               return;
             }
 
@@ -123,6 +161,7 @@ class NfcService {
             if (cachedMessage == null || cachedMessage.records.isEmpty) {
               onError('タグにデータが記録されていません');
               await NfcManager.instance.stopSession(alertMessage: 'データなし');
+              await _reEnableSuppression();
               return;
             }
 
@@ -133,16 +172,21 @@ class NfcService {
 
             onSuccess(records);
             await NfcManager.instance.stopSession(alertMessage: '読み取り完了');
+              await _reEnableSuppression();
           } catch (e) {
+            debugPrint('NFC read error: $e');
             onError('読み取りエラー: $e');
             await NfcManager.instance.stopSession(errorMessage: 'エラーが発生しました');
+              await _reEnableSuppression();
           }
         },
         onError: (error) async {
+          debugPrint('NFC session error: $error');
           onError('NFCエラー: $error');
         },
       );
     } catch (e) {
+      debugPrint('NFC session start error: $e');
       onError('NFCセッション開始エラー: $e');
     }
   }
@@ -151,15 +195,12 @@ class NfcService {
   static Future<void> stopSession() async {
     try {
       await NfcManager.instance.stopSession();
-    } catch (_) {
-      // セッションが開始されていない場合は無視
-    }
+    } catch (_) {}
+    await _reEnableSuppression();
   }
 
   /// NDEF URI Recordを作成する
   static NdefRecord _createUriRecord(String uri) {
-    // NDEF URI Record: TNF=0x01(Well-Known), Type="U"
-    // URI Identifier Code: 各プレフィックスに対応する1バイトのコード
     int identifierCode;
     String uriBody;
 
@@ -179,7 +220,6 @@ class NfcService {
       identifierCode = 0x05;
       uriBody = uri.substring(4);
     } else {
-      // 不明なスキーム: コード0x00でフルURIを格納
       identifierCode = 0x00;
       uriBody = uri;
     }
@@ -197,14 +237,11 @@ class NfcService {
     );
   }
 
-  /// NDEFレコードをパースしてtypeとvalueのMapを返す
   static Map<String, String> _parseNdefRecord(NdefRecord record) {
     if (record.typeNameFormat == NdefTypeNameFormat.nfcWellknown) {
-      // URI Record (type = 'U' = 0x55)
       if (record.type.length == 1 && record.type[0] == 0x55) {
         return _parseUriRecord(record);
       }
-      // Text Record (type = 'T' = 0x54)
       if (record.type.length == 1 && record.type[0] == 0x54) {
         return _parseTextRecord(record);
       }

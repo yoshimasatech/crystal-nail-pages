@@ -1,5 +1,4 @@
 import 'package:flutter/material.dart';
-import 'package:go_router/go_router.dart';
 import 'package:nfc_rewriter/utils/validators.dart';
 import 'package:nfc_rewriter/screens/nfc_scan_screen.dart';
 
@@ -22,10 +21,15 @@ class _UrlInputScreenState extends State<UrlInputScreen> {
 
   void _submit() {
     if (_formKey.currentState!.validate()) {
-      context.push('/nfc-scan', extra: {
-        'mode': NfcScanMode.writeUrl,
-        'payload': _urlController.text.trim(),
-      });
+      Navigator.push(
+        context,
+        MaterialPageRoute(
+          builder: (_) => NfcScanScreen(
+            mode: NfcScanMode.writeUrl,
+            payload: _urlController.text.trim(),
+          ),
+        ),
+      );
     }
   }
 
